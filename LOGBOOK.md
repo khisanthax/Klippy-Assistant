@@ -1,5 +1,38 @@
 # Logbook
 
+## 2026-12-13 - Automatic printer names and active heater limits
+
+Read-only verification confirmed that an enrolled printer exposed its Mainsail
+display name through Moonraker and its hostname through Klipper. The active
+`configfile.settings` included both bounds for the nozzle and bed. The installed
+older preview required manually supplied data. The v0.8 safety engine already
+checks loaded configuration at proposal and execution. No printer settings
+or installed files changed.
+
+Approved-printer discovery now reads just the Mainsail display-name key when
+available and normalizes the hostname and spoken numbers for matching. Detected
+aliases stay separate from manual names and are visible in the editor and search.
+Conflicts block selection. A detected-name selection requires explicit safety
+review even on follow-ups, and a changed name registry invalidates that review.
+The heater review shows last observed Klipper bounds and sample age. Saving an
+unset cap now preserves the firmware default instead of creating a zero cap.
+Explicit zero and stricter owner limits still apply.
+
+Simulator and offscreen UI checks covered recognition, endpoint changes,
+conflicting identities, restricted database reads, automatic-name confirmation,
+unknown limits, changed bounds, busy state and cap preservation. Ruff passed.
+The first local Windows suite passed 956 checks. Both previous-profile startup
+cases timed out during Windows memory pressure and passed separately in 3.04
+and 2.92 seconds with their original 25-second limits. A complete rerun with
+OpenBLAS, OpenMP and MKL limited to one thread each passed all 958 tests in
+101.39 seconds, including both startup cases in 3.27 and 3.44 seconds.
+No test, assertion or timeout was relaxed. This rerun does not establish
+the cause of the initial timeouts or qualify memory use on a 16 GB machine.
+
+Next, qualify this source in hosted Windows CI and repeat frozen-app and
+installer checks before any owner-approved deployment. Live voice recognition
+and physical operation remain unverified. No release was published.
+
 ## 2026-11-22 - Hosted Windows qualification after public visibility change
 
 GitHub's annotations for runs 45025283460 and 45025278667 state that an Actions

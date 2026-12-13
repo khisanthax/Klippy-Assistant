@@ -31,6 +31,7 @@ class Choice:
     remember: bool = False
     identity: str = field(default_factory=lambda: uuid.uuid4().hex)
     trace: int | None = field(default_factory=lambda: current.get())
+    name_revision: int | None = None
 
     def selected(self, text):
         text = text.strip().lower().rstrip(".!?")

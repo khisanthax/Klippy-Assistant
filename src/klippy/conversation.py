@@ -22,7 +22,7 @@ from .language import cancellation, clarification, heat_intent, heating_request,
 from .macros import candidates, words
 from .moonraker import ConnectionFailure
 from .presentation import Response
-from .printer_names import matching, remove_names
+from .printer_names import matching, remove_names, with_discovered_names
 from .queries import QueryRequest, QueryService, QueryUnavailable, information_request, match_query
 from .safety import NeedsParameter, Rejected, validate_intent_fields
 from .session import Session
@@ -125,7 +125,8 @@ class Conversation:
             raise Rejected("Please select an available command or say its exact name.")
         self.choice = None
         try:
-            response = await self.engine.propose(intent, defer_confirmation=defer_confirmation)
+            response = await self.engine.propose(intent, defer_confirmation=defer_confirmation,
+                                                 name_revision=choice.name_revision)
         except NeedsParameter:
             self.draft = intent
             self.choice = Choice(
@@ -136,6 +137,7 @@ class Conversation:
                 self.session.session_id,
                 self.clock(),
                 parameter=intent,
+                name_revision=choice.name_revision,
             )
             raise
         if choice.remember and name and choice.parameter is None:
@@ -349,8 +351,16 @@ class Conversation:
         self.choice = None  # Any unrelated request supersedes the old clarification.
         # Any other utterance cancels the prior action before interpretation, including failures.
         self.engine.cancel()
-        printers = self.engine.store.printers()
-        mentioned = matching(printers, text)
+        store = self.engine.store
+        name_revision = None
+        with store.lock:
+            printers = store.printers()
+            recognized = [with_discovered_names(p, store.discovered_names(p)) for p in printers]
+            mentioned = matching(recognized, text)
+            if len(mentioned) == 1:
+                local = next(p for p in printers if p.id == mentioned[0].id)
+                if local != mentioned[0] and remove_names(local, text) != remove_names(mentioned[0], text):
+                    name_revision = store.name_revision
         if len(mentioned) > 1:
             raise Rejected("Which single printer do you mean?")
         if mentioned and not mentioned[0].approved:
@@ -358,7 +368,7 @@ class Conversation:
         if mentioned:
             if self.engine.store.get("selected") != mentioned[0].id:
                 self.draft = None
-            self.engine.select(mentioned[0].id)
+            self.engine.select(mentioned[0].id, name_revision=name_revision)
             text = remove_names(mentioned[0], text)
         selected = self.engine.store.get("selected")
         active = next((p for p in printers if p.id == selected), None)
@@ -475,7 +485,8 @@ class Conversation:
                         memories.pop(request_key(selected, text), None)
                         self.engine.store.set("remembered_choices", memories)
                 if intent is not None:
-                    return await self.engine.propose(intent, defer_confirmation=defer_confirmation)
+                    return await self.engine.propose(intent, defer_confirmation=defer_confirmation,
+                                                     name_revision=name_revision)
                 if 1 < len(matches) <= 6:
                     self.choice = Choice(
                         selected,
@@ -484,6 +495,7 @@ class Conversation:
                         registry_signature(registry),
                         self.session.session_id,
                         self.clock(),
+                        name_revision=name_revision,
                     )
                 if len(matches) > 6:
                     raise Rejected("Which type of macro do you want? Please use a more specific name.")
@@ -531,7 +543,8 @@ class Conversation:
             validate_model_heat(intent, text)
         try:
             return await self.engine.propose(
-                intent, defer_confirmation=defer_confirmation, force_confirmation=interpreted
+                intent, defer_confirmation=defer_confirmation, force_confirmation=interpreted,
+                name_revision=name_revision,
             )
         except NeedsParameter:
             self.draft = intent
@@ -550,6 +563,7 @@ class Conversation:
                     self.session.session_id,
                     self.clock(),
                     parameter=intent,
+                    name_revision=name_revision,
                 )
             raise
 

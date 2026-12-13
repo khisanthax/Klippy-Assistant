@@ -32,7 +32,8 @@ Control, G-code, service/power operations and arbitrary endpoint strings are not
 | Path | Required capability and bounded parameters | Consumed data / unavailable conditions |
 |---|---|---|
 | `/server/info` | Core API, authenticated if required | Components, Klipper connection/state, version, failed components; invalid discovery fails closed |
-| `/printer/info` | Connected Klipper | Readiness/error message and software version; unavailable when Klipper cannot answer |
+| `/printer/info` | Connected Klipper | Readiness, errors, software version and optional hostname |
+| `/server/database/item` | Approved device advertising `database`, exact namespace `mainsail` and key `general.printername` | Optional display name for recognition. All other keys and namespace-wide reads are blocked. |
 | `/printer/objects/list` | Klipper reports ready | Exact object names; optional objects never inferred from printer model |
 | `/printer/objects/query` | Verified objects; catalog-selected attributes only | `status` plus optional Klipper `eventtime`; absent attributes remain unknown |
 | `/server/history/list` | `history`; newest first, limit 5 or 50 | Jobs and recorded outcomes; last failure search bounded to 50 entries |
@@ -59,6 +60,28 @@ refresh discovery. Monitoring refreshes it at most every 60 seconds, independent
 microphone. Queries also enforce the 60-second capability TTL. Config/restart notification
 handling invalidates it; periodic discovery covers changes not represented by notifications.
 No synchronous discovery is performed from the GUI thread.
+
+### Printer names and heater limits
+
+Approved-printer refresh reads the Klipper hostname and, where available, the
+[Mainsail name stored in Moonraker](https://moonraker.readthedocs.io/en/latest/external_api/database/#get-database-item).
+Klippy checks the returned namespace and key. Missing values, generic hostnames,
+command words and malformed labels are ignored. A name set only in one browser
+may be unavailable. Add that name manually in **Printers → Edit Names & Aliases**.
+
+Detected aliases stay in memory and refresh separately from manual aliases.
+“Atlas One” and “atlas-one” both match “Atlas 1”. Multiple matches require a
+unique name. Selecting a printer through a detected alias applies to this app
+session. Changes to printer state through that selection require confirmation,
+including follow-ups. A change to the name registry invalidates that review.
+Select the local name again to use the configured confirmation policy.
+
+The safety engine reads the active heater settings from Klipper's
+[`configfile.settings`](https://www.klipper3d.org/Status_Reference.html#configfile)
+before proposal and again before execution. The heater review shows the last
+observed ranges and their age. An absent owner cap uses the firmware bounds
+and any stricter overrides. An explicit zero cap blocks positive targets.
+Missing or invalid active bounds block heating.
 
 Existing monitor snapshots feed the same in-memory cache. The notification adapter can
 ingest authenticated subscription deltas; only attributes actually delivered receive a new
@@ -94,7 +117,7 @@ layer. Remaining time is explicitly a slicer estimate. History outcomes cannot i
 physical cause such as a clog. Fan RPM and host throttling are optional platform features.
 Long lists are bounded for speech and label omitted results.
 
-Full raw configuration/server configuration, arbitrary macro variables, databases/logs,
+Full raw configuration/server configuration, arbitrary macro variables, general database access, logs,
 file contents, shell commands, peripheral/CANbus scans, LED/WLED control, metadata scans,
 unregistered plugins, live camera video and exhaustive history pagination are outside
 this preview's query surface. USB/serial/video inventories and additional sensor/WLED

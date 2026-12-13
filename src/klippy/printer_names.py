@@ -6,6 +6,40 @@ from .language import heat_intent, heating_request, incomplete_heat, normalize
 from .safety import Rejected
 
 
+def discovered_names(display_name, hostname):
+    """Treat remote names as bounded labels. Never strip command words or units as a name."""
+    reserved = {
+        "a", "an", "the", "my", "on", "for", "to", "at", "and", "or", "then", "please",
+        "yes", "no", "not", "never", "do", "confirm", "cancel", "stop", "emergency",
+        "pause", "resume", "home", "move", "raise", "lower", "set", "heat", "warm", "bring",
+        "run", "start", "print", "temperature", "bed", "extruder", "hotend", "nozzle", "heater",
+        "degrees", "degree", "celsius", "fahrenheit", "minus", "negative", "point",
+        "status", "what", "is", "switch", "select", "use", "klippy", "clippy",
+        "are", "you", "when", "why", "where", "which", "how", "can", "could", "would",
+        "dont", "cannot", "without", "avoid", "off", "shutdown", "restart", "reset", "abort",
+    }
+    generic = {"printer", "3d printer", "localhost", "raspberrypi", "mainsailos", "klipper", "moonraker", "mainsail"}
+    names = {}
+    for label in (display_name, hostname):
+        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{1,63}", label):
+            continue
+        label = re.sub(r"[ _-]+", " ", label).strip()
+        key = normalize(label)
+        if (key in generic or set(key.split()) & reserved or len(key.split()) > 6
+                or not re.search(r"[a-z]{2}|[a-z]\d", key)
+                or re.fullmatch(r"[gt]\d+|m\d{2,}", key)):
+            continue
+        names.setdefault(key, label)
+    return tuple(names.values())
+
+
+def with_discovered_names(printer, names):
+    """Recognition-only copy. Keep manually saved aliases and device approval independent."""
+    configured = {normalize(n) for n in (printer.name, *printer.aliases)}
+    extra = tuple(n for n in names if normalize(n) not in configured)
+    return printer.model_copy(update={"aliases": printer.aliases + extra}) if extra else printer
+
+
 def complete_heat(text, printer_id):
     try:
         return heat_intent(text, printer_id) is not None

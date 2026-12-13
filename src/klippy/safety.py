@@ -87,6 +87,7 @@ class Pending:
     ready: bool = True
     hard_expires: float = 0.0
     clarification_required: bool = False
+    name_revision: int | None = None
 
 
 CONFIGURABLE_CONFIRMATIONS = (Action.PAUSE, Action.RESUME, Action.CANCEL, Action.HOME, Action.HEAT)
@@ -166,11 +167,17 @@ class SafetyEngine:
                 self.audit('clarification_needed',trace=self.pending_trace,outcome='clarification_needed',clarification_requested=True)
                 self.pending = replace(self.pending, ready=False, clarification_required=True)
 
-    def select(self, printer_id):
+    def select(self, printer_id, *, name_revision=None):
         self.cancel()
-        if printer_id not in {p.id for p in self.store.printers()}:
-            raise Rejected("Select an enrolled printer")
-        self.store.set("selected", printer_id)
+        with self.store.lock:
+            if printer_id not in {p.id for p in self.store.printers()}:
+                raise Rejected("Select an enrolled printer")
+            if name_revision is None:
+                self.store.set("selected", printer_id)
+            elif name_revision == self.store.name_revision:
+                self.store.select_reported(printer_id, name_revision)
+            else:
+                raise Rejected("Printer names changed. Please repeat the request using the local printer name.")
 
     async def validate(self, intent: Intent):
         with timings.span('command_validation'):
@@ -314,7 +321,7 @@ class SafetyEngine:
         )
         return Validation(client, state, script, binding, motion_review, record)
 
-    async def propose(self, intent: Intent, *, defer_confirmation=False, force_confirmation=False):
+    async def propose(self, intent: Intent, *, defer_confirmation=False, force_confirmation=False, name_revision=None):
         initial = self.generation
         async with self.lock:
             if initial != self.generation:
@@ -360,6 +367,13 @@ class SafetyEngine:
                 else ""
             )
             provenance = "Model interpretation requires explicit review. " if force_confirmation else ""
+            if name_revision is None:
+                name_revision = self.store.selection_revision(intent.printer_id)
+            if name_revision is not None:
+                if name_revision != self.store.name_revision:
+                    raise Rejected("Printer names changed. Please repeat the request using the local printer name.")
+                force_confirmation = True
+                provenance += "Please verify the printer I identified by its reported name. "
             review = (
                 f"{provenance}Confirm {validated.review or action_details(intent)} on {printer.name}?{warning} "
                 f"Say exactly 'confirm' or choose Confirm within {self.confirmation_seconds} seconds after the prompt finishes."
@@ -376,6 +390,7 @@ class SafetyEngine:
                     binding,
                     not defer_confirmation,
                     self.clock() + 180,
+                    name_revision=name_revision,
                 )
                 self.pending_trace = reaction_context.get() or timings.new()
                 self.audit(
@@ -445,6 +460,8 @@ class SafetyEngine:
                     self.store.macros(printer_id).get(intent.macro) if intent.action == Action.MACRO else None)
 
     async def _dispatch(self, intent, pending, pending_trace, generation):
+        if pending.name_revision is not None and pending.name_revision != self.store.name_revision:
+            raise Rejected("Printer names changed. Please repeat the request using the local printer name.")
         authority = self._local_authority(intent)
         try:
             validation = await self.validate(intent)
@@ -461,6 +478,7 @@ class SafetyEngine:
             def commit():
                 with self.state_lock, self.store.lock:
                     if (generation != self.generation or self.clock() >= pending.expires
+                            or pending.name_revision is not None and pending.name_revision != self.store.name_revision
                             or authority != self._local_authority(intent)
                             or self.clock() - checked > self.limits.maximum_read_seconds
                             or limited and (record is None or self.limits.records.get(intent.printer_id) is not record

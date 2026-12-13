@@ -24,7 +24,9 @@ READ_ROUTES = {
     "/machine/system_info": set(), "/machine/proc_stats": set(),
     "/machine/device_power/devices": set(), "/server/job_queue/status": set(),
     "/server/webcams/list": set(),
+    "/server/database/item": {"namespace", "key"},
 }
+MAINSAIL_NAME = {"namespace": "mainsail", "key": "general.printername"}
 MISSING = object()
 
 
@@ -44,6 +46,7 @@ class Capabilities:
     components: frozenset[str]
     fields: dict[str, frozenset[str]] = field(default_factory=dict)
     identity: str = ""
+    names_checked: bool = False
 
 
 async def read(client, endpoint, params=None):
@@ -53,6 +56,8 @@ async def read(client, endpoint, params=None):
     allowed = READ_ROUTES[endpoint]
     if allowed is not None and set(params) - allowed:
         raise QueryUnavailable("Unreviewed read parameters")
+    if endpoint == "/server/database/item" and params != MAINSAIL_NAME:
+        raise QueryUnavailable("Only the Mainsail printer name may be read")
     if endpoint == "/printer/objects/query":
         # Independently restrict object/field selection, including callers outside QueryService.
         valid = {}
@@ -96,6 +101,10 @@ class QueryService:
         self.invalidated_at = {}
 
     def invalidate(self, printer_id):
+        self.store.clear_discovered_names(printer_id)
+        self._clear_cache(printer_id)
+
+    def _clear_cache(self, printer_id):
         self.generations[printer_id] = self.generations.get(printer_id, 0) + 1
         self.invalidated_at[printer_id] = self.clock()
         self.capabilities.pop(printer_id, None)
@@ -182,7 +191,7 @@ class QueryService:
                 if not isinstance(names, list) or any(not isinstance(n, str) for n in names) or len(names) > 4096:
                     raise ConnectionFailure("Invalid object discovery")
                 objects = frozenset(n for n in names if re.fullmatch(r"[A-Za-z0-9_ ]{1,100}", n))
-            self.invalidate(printer.id)
+            self._clear_cache(printer.id)
             cap = Capabilities(started, objects, frozenset(raw_components), identity=identity)
             self.capabilities[printer.id] = cap
             self.cache[(printer.id, "/server/info", "", "endpoint")] = (server, started)
@@ -228,9 +237,34 @@ class QueryService:
 
     async def refresh(self, printer, *, force=False):
         try:
-            await self.discover(printer, force=force)
+            cap = await self.discover(printer, force=force)
+            if printer.approved and not cap.names_checked:
+                await self._refresh_names(printer, cap)
         except (ConnectionFailure, QueryUnavailable):
             self.invalidate(printer.id)
+
+    async def _refresh_names(self, printer, cap):
+        from .printer_names import discovered_names
+
+        client = self.clients(printer)
+
+        async def optional(endpoint, params=None):
+            try:
+                return await read(client, endpoint, params)
+            except (ConnectionFailure, QueryUnavailable):
+                return {}
+
+        if "database" in cap.components:
+            info, item = await asyncio.gather(
+                optional("/printer/info"), optional("/server/database/item", MAINSAIL_NAME)
+            )
+        else:
+            info, item = await optional("/printer/info"), {}
+        if self.capabilities.get(printer.id) is not cap:
+            return
+        display = item.get("value") if all(item.get(k) == v for k, v in MAINSAIL_NAME.items()) else None
+        self.store.update_discovered_names(printer, discovered_names(display, info.get("hostname")))
+        cap.names_checked = True
 
     def support(self, printer_id, spec):
         cap = self.capabilities.get(printer_id)

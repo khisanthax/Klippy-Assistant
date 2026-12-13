@@ -34,6 +34,10 @@ class Store:
     def __init__(self, path: Path):
         self.path = path.resolve()
         self.lock = threading.RLock()
+        # Reported labels belong to a live enrollment and are rediscovered after restart.
+        self._discovered_names: dict[str, tuple[str, ...]] = {}
+        self.name_revision = 0
+        self._reported_selection: tuple[str, int] | None = None
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -53,6 +57,8 @@ class Store:
 
     @serialized
     def get(self, key, default=None):
+        if key == "selected" and self._reported_selection:
+            return self._reported_selection[0]
         row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
@@ -60,15 +66,49 @@ class Store:
     def set(self, key, value):
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
+        if key == "selected":
+            self._reported_selection = None
+
+    @serialized
+    def select_reported(self, printer_id, revision):
+        # Do not restore a remotely named selection as a trusted local selection after restart.
+        self.set("selected", None)
+        self._reported_selection = (printer_id, revision)
+
+    @serialized
+    def selection_revision(self, printer_id):
+        if self._reported_selection and self._reported_selection[0] == printer_id:
+            return self._reported_selection[1]
+        return None
 
     @serialized
     def printers(self):
         return [Printer.model_validate_json(r[0]) for r in self.db.execute("SELECT value FROM printers")]
 
     @serialized
+    def discovered_names(self, printer):
+        return self._discovered_names.get(printer.id, ()) if printer.approved else ()
+
+    @serialized
+    def update_discovered_names(self, printer, names):
+        if printer.approved and printer in self.printers() and names != self.discovered_names(printer):
+            self._discovered_names[printer.id] = names
+            self.name_revision += 1
+
+    @serialized
+    def clear_discovered_names(self, printer_id):
+        if self._discovered_names.pop(printer_id, ()):
+            self.name_revision += 1
+
+    @serialized
     def save_printer(self, printer: Printer):
+        previous = next((p for p in self.printers() if p.id == printer.id), None)
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO printers VALUES (?,?)", (printer.id, printer.model_dump_json()))
+        if previous != printer:
+            self.name_revision += 1
+        if not printer.approved or previous is None or previous.url != printer.url:
+            self._discovered_names.pop(printer.id, None)
 
     @serialized
     def remove_printer(self, printer_id):
@@ -77,6 +117,10 @@ class Store:
             self.db.execute("DELETE FROM printers WHERE id=?", (printer_id,))
             if self.get("selected") == printer_id:
                 self.db.execute("DELETE FROM settings WHERE key='selected'")
+        self._discovered_names.pop(printer_id, None)
+        if self.selection_revision(printer_id) is not None:
+            self._reported_selection = None
+        self.name_revision += 1
 
     @serialized
     def macros(self, printer_id):
@@ -195,6 +239,9 @@ class Store:
             self.db.execute("INSERT OR REPLACE INTO settings VALUES ('confirmations','{}')")
             self.db.execute("INSERT OR REPLACE INTO settings VALUES ('listening',?)",
                             (json.dumps({"mode": "manual", "enabled": False}),))
+        self._discovered_names.clear()
+        self._reported_selection = None
+        self.name_revision += 1
         return backup
 
 

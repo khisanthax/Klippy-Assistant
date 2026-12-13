@@ -76,6 +76,51 @@ def test_local_heater_limit_review_requires_explicit_verified_checkbox(window, r
     assert not sim.writes
 
 
+@pytest.mark.parametrize("cap", [0, 199.999])
+async def test_review_shows_loaded_ranges_and_preserves_optional_caps(window, rig, monkeypatch, cap):
+    from PySide6.QtWidgets import QCheckBox, QDialog, QDoubleSpinBox, QLabel
+    store, sim, engine, _ = rig
+    store.set("heater_limits", {"sim": {"0": cap}})
+    await engine.limits.refresh(store.printers()[0])
+
+    def review(dialog):
+        labels = [label.text() for label in dialog.findChildren(QLabel)]
+        assert any("0 to 250" in text and "ago" in text for text in labels)
+        assert any("0 to 110" in text and "ago" in text for text in labels)
+        nozzle, bed = dialog.findChildren(QDoubleSpinBox)
+        assert nozzle.value() == round(cap, 2)
+        assert bed.text() == "Use Klipper limit"
+        dialog.findChild(QCheckBox).setChecked(True)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", review)
+    window.review_heater_limits()
+    assert store.get("heater_limits") == {"sim": {"0": cap}}
+    assert not sim.writes
+
+
+def test_auto_alias_is_visible_searchable_and_separate_from_manual_names(window, rig, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton, QTextEdit
+    store, sim, _, _ = rig
+    printer = store.printers()[0]
+    store.update_discovered_names(printer, ("Atlas One",))
+    window.fleet.selectRow(0)
+
+    def edit(dialog):
+        assert "Atlas One" in [label.text() for label in dialog.findChildren(QLabel)]
+        assert not dialog.findChild(QTextEdit).toPlainText()
+        dialog.findChildren(QLineEdit)[1].setText("Switch to Atlas 1")
+        next(b for b in dialog.findChildren(QPushButton) if b.text().startswith("Test name")).click()
+        assert "Recognized: Test Printer" in [label.text() for label in dialog.findChildren(QLabel)]
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", edit)
+    window.edit_printer_aliases()
+    window.query_manager.search.setText("atlas one")
+    assert window.query_manager.queries.rowCount() and window.query_manager.operations.rowCount()
+    assert store.printers()[0] == printer and not sim.writes
+
+
 def test_new_command_stops_stale_speech_before_interpretation(window, monkeypatch):
     def submit(name, coroutine):
         coroutine.close()

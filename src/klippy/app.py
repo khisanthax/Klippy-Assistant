@@ -61,7 +61,7 @@ from .monitor import Monitor
 from .moonraker import ConnectionFailure, Moonraker
 from .orb import VoiceOrb
 from .presentation import friendly_error
-from .printer_names import matching, rename, validate_names
+from .printer_names import matching, rename, validate_names, with_discovered_names
 from .queries import QueryService
 from .query_manager import QueryManager
 from .runtime import LlamaRuntime
@@ -188,6 +188,9 @@ class Window(QMainWindow):
         self.timer.start(1000)
         self.ticks = 0
         self.last_session_until = 0.0
+        if not smoke and self.monitor_enabled.isChecked():
+            self.polling = True
+            self.worker.submit("poll", self.monitor.poll())
 
     def orb_snapshot(self):
         voice = self.voice
@@ -244,6 +247,8 @@ class Window(QMainWindow):
         aliases.setMaximumHeight(140)
         form.addRow("Printer name", name)
         form.addRow("Aliases (one per line; delete a line to remove)", aliases)
+        detected = self.store.discovered_names(printer)
+        form.addRow("From Mainsail and Klipper", QLabel(", ".join(detected) or "No names detected"))
         sample, feedback = QLineEdit(), QLabel()
         sample.setPlaceholderText("Try: Switch to Mercury Two")
         feedback.setWordWrap(True)
@@ -254,7 +259,9 @@ class Window(QMainWindow):
         def test():
             try:
                 updated = proposed()
-                found = matching([updated, *(p for p in self.store.printers() if p.id != printer.id)], sample.text())
+                printers = [updated, *(p for p in self.store.printers() if p.id != printer.id)]
+                found = matching([with_discovered_names(p, self.store.discovered_names(p)) for p in printers],
+                                 sample.text())
                 feedback.setText("Recognized: " + ", ".join(p.name for p in found) if len(found) == 1 else
                                  "Use one printer name or alias." if found else "No printer recognized. Try a name or alias above.")
             except ValueError as exc:
@@ -596,13 +603,22 @@ class Window(QMainWindow):
         notice.setWordWrap(True)
         form.addRow(notice)
         limits = self.store.get("heater_limits", {}).get(printer.id, {})
+        snapshot = self.engine.limits.describe(printer.id)
+        heaters = snapshot.get("capabilities", {}).get("heaters", {})
         controls = {}
-        for key, label in (("0", "Nozzle maximum Celsius"), ("1", "Bed maximum Celsius")):
+        for key, label, heater in (("0", "Nozzle", "extruder"), ("1", "Bed", "heater_bed")):
+            bounds = heaters.get(heater, {})
+            low, high = bounds.get("min_temp"), bounds.get("max_temp")
+            observed = "Unknown. Refresh printer capabilities."
+            if low is not None and high is not None and low < high and high > 0:
+                observed = f"{low:g} to {high:g} °C (read {snapshot['age_seconds']:g} s ago)"
+            form.addRow(label + " · Klipper limits", QLabel(observed))
             control = QDoubleSpinBox()
-            control.setRange(0, 1000)
-            control.setValue(limits.get(key, 0))
-            controls[key] = control
-            form.addRow(label, control)
+            control.setRange(-0.01, 1000)
+            control.setSpecialValueText("Use Klipper limit")
+            control.setValue(limits.get(key, control.minimum()))
+            controls[key] = control, control.value()
+            form.addRow(label + " · optional maximum (°C)", control)
         verified = QCheckBox("I verified these limits for " + printer.name)
         form.addRow(verified)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -615,7 +631,14 @@ class Window(QMainWindow):
                 self.failure("Printer changed during review; review its limits again")
                 return
             values = self.store.get("heater_limits", {})
-            values[printer.id] = {key: control.value() for key, control in controls.items()}
+            if values.get(printer.id, {}) != limits:
+                self.failure("Heater limits changed during review. Please open the review again.")
+                return
+            # Preserve the precision of any untouched cap restored from a backup.
+            values[printer.id] = {
+                key: limits[key] if key in limits and control.value() == initial else control.value()
+                for key, (control, initial) in controls.items() if control.value() != control.minimum()
+            }
             self.engine.cancel()
             self.store.set("heater_limits", values)
             self.write_message("Locally reviewed heater limits saved for " + printer.name)
@@ -972,6 +995,7 @@ class Window(QMainWindow):
             self.reload_macros()
             self.write_message("Macro registry refreshed. " + "; ".join(value))
         elif name == "test":
+            self.query_manager.reload()
             self.write_message(f"Read-only connection test: connected={value.connected}, state={value.state}")
         elif name == "voice_loaded":
             from .voice import VoiceLoop

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .domain import Action
+from .printer_names import with_discovered_names
 from .query_catalog import CATALOG
 from .safety import READ_ONLY
 
@@ -54,7 +55,8 @@ class QueryManager(QWidget):
     def reload(self):
         search = self.search.text().casefold()
         printers = self.store.printers()
-        names = "; ".join(p.name + (" / " + ", ".join(p.aliases) if p.aliases else "") for p in printers) or "No enrolled printers"
+        recognized = [with_discovered_names(p, self.store.discovered_names(p)) for p in printers]
+        names = "; ".join(" / ".join((p.name, *p.aliases)) for p in recognized) or "No enrolled printers"
         queries, operations = [], []
         self.details = {}
         for spec in CATALOG.values():
@@ -76,11 +78,12 @@ class QueryManager(QWidget):
                                      'Active mesh/transforms, delta and other unsupported kinematics are blocked. Physical clearance is never inferred.'
                 if self.limits:
                     self.details[key] += '\n' + json.dumps({p.name:self.limits.describe(p.id) for p in printers}, indent=2)
-        for printer in printers:
+        for printer in recognized:
             for macro in self.store.macros(printer.id).values():
                 key = f"macro:{printer.id}:{macro.name}"
                 approved = printer.approved and macro.approved and macro.enabled and macro.reviewed
-                operations.append((key, macro.description + " / " + ", ".join(macro.aliases), printer.name,
+                operations.append((key, macro.description + " / " + ", ".join(macro.aliases),
+                                    " / ".join((printer.name, *printer.aliases)),
                                    self.voice_state() if approved else "Unavailable: review/approval required",
                                    "MACRO: STATE CHANGE / ALWAYS CONFIRM", "Reviewed" if approved else "Needs review / excluded"))
                 self.details[key] = "Macro " + macro.name + "\n" + "\n".join(macro.review_notes) + "\n" + macro.definition

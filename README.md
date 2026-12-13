@@ -70,6 +70,14 @@ See [docs/MOONRAKER_QUERIES.md](docs/MOONRAKER_QUERIES.md) for the 41-query cata
 
 See [PREVIEW4_REPORT.md](PREVIEW4_REPORT.md) for query qualification and remaining gaps.
 
+In the v0.8 development source, **Printers → Edit Names & Aliases** shows names
+detected from Mainsail and the Klipper hostname alongside your saved names.
+With monitoring off, use **Queries & Commands → Refresh approved-printer capabilities**.
+The heater limit review shows the last Klipper ranges and when they were read.
+Leave each optional maximum at **Use Klipper limit** unless you want a stricter cap.
+See [printer names and heater limits](docs/MOONRAKER_QUERIES.md#printer-names-and-heater-limits)
+for confirmation and refresh behavior.
+
 The 0.5 source adds **Printers → Edit Names & Aliases**, a local recognition test,
 natural switching (“Switch to M1”, “Use the SV08”, “Go back to Mercury Two”) and
 “Which printer am I using?”. Settings offers Brief, Conversational and Detailed speech.
