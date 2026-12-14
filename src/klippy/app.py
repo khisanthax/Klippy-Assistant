@@ -919,6 +919,8 @@ class Window(QMainWindow):
                                                          defer_confirmation=defer_confirmation)
                 return turn, value, False
             except (Rejected, ConnectionFailure) as exc:
+                if getattr(exc, "code", None) in {"heat_detail_needed", "heat_word_uncertain"}:
+                    return turn, str(exc), False
                 timings.error(getattr(exc, "code", "connection_unavailable"))
                 return turn, str(exc), True
             except Exception:
@@ -940,7 +942,7 @@ class Window(QMainWindow):
         if message == IN_FLIGHT or delivered:
             self.write_message(IN_FLIGHT)
             return
-        if self.conversation.choice or self.conversation.draft:
+        if self.conversation.choice or self.conversation.draft or self.conversation.heat_question:
             message = "Pending clarification canceled."
         self.turn += 1
         self.conversation.clear('canceled')
@@ -961,13 +963,13 @@ class Window(QMainWindow):
         self.output.insertPlainText(str(text) + "\n")
         self.output.ensureCursorVisible()
 
-    def failure(self, text):
+    def failure(self, text, *, trace=None):
         self.command_busy = False
         self.send_button.setEnabled(True)
         self.polling = False
         self.write_message(friendly_error(text))
         self.sprite.announce(self.active_name() + " · Needs attention", "error")
-        self.say(friendly_error(text))
+        self.say(friendly_error(text), trace=trace)
         if not (self.voice and self.spoken.isChecked()):
             self.conversation.session.response_complete()
 
@@ -1042,6 +1044,8 @@ class Window(QMainWindow):
             if details:
                 item = definition(value)
                 outcome = ("rejected" if item.code == "wake_prefix_rejected" else "failed") if status == "accepted" and item.attention else None
+                if item.stage in {"tts", "playback"}:
+                    outcome = None  # Delivery is independent of the printer request result.
                 self.history.record("voice_diagnostic", trace=getattr(value, "trace", None), outcome=outcome,
                                     event_status=status, **{k:v for k,v in details.items() if k != "reason"})
             if status != "accepted":
@@ -1062,7 +1066,7 @@ class Window(QMainWindow):
             self.history.record('presented',trace=getattr(self,'reaction_trace',None),response=str(friendly_error(value) if error else value) if value else '',
                                 muted=not bool(getattr(self.voice,'enabled',None) and self.voice.enabled.is_set()))
             if error:
-                self.failure(value)
+                self.failure(value, trace=getattr(self, "reaction_trace", None))
                 return
             if value and value != "speech_stopped":
                 self.write_message(value)
@@ -1080,15 +1084,18 @@ class Window(QMainWindow):
     def voice_text(self, text):
         self.worker.result.emit("voice_input", text)
 
-    def say(self, text, *, confirmation=False):
+    def say(self, text, *, confirmation=False, trace=None):
         if self.engine.pending and not confirmation:
             return  # Alerts remain visible; preserve a quiet confirmation response window.
         if self.voice and self.spoken.isChecked():
             pending = self.engine.pending
             spoken = text if pending else getattr(text, "spoken", text)
-            self.history.record('spoken',trace=getattr(self,'reaction_trace',None) if confirmation else None,spoken_response=str(spoken))
+            if confirmation:
+                trace = getattr(self, "reaction_trace", None)
+            trace = trace or timings.new()
+            self.history.record('speech_queued', trace=trace, delivery="queued", spoken_response=str(spoken))
             self.voice.say(spoken, token=pending.token if confirmation and pending and not pending.ready else None,
-                           trace=getattr(self, "reaction_trace", None) if confirmation else timings.new())
+                           trace=trace)
         elif confirmation and self.engine.pending and not self.engine.pending.ready:
             self.engine.delivery_finished(self.engine.pending.token, True)
 
@@ -1136,7 +1143,7 @@ class Window(QMainWindow):
         if self.voice and self.voice.enabled.is_set():
             # Revoke capture before settings/history I/O can wait on storage.
             self.voice.enabled.clear()
-            self.voice.interrupt()
+            self.voice.interrupt("muted")
         settings = self.store.get("listening", {})
         settings["override"] = not listening_enabled(settings, datetime.now())
         self.store.set("listening", settings)

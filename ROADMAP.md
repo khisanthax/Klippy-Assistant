@@ -1,5 +1,14 @@
 # Roadmap
 
+## 0.8.0-preview.4 conversation and voice qualification
+
+Implemented automatic aliases, firmware heater range display, conversational
+question prefixes, same-heater restarts, scoped heating clarification, printer
+terminology handling and independent request and playback status. Test both
+history consent profiles in hosted Windows upgrade, reinstall and offline runs.
+Keep release publication, owner desktop upgrade and supervised real-room and
+hardware acceptance separate. No printer action is required for software QA.
+
 ## Audit corrections for 0.8.0-preview.2
 
 Revocation at HTTP handoff, the upstream single-extruder axis contract, explicit device
@@ -8,8 +17,8 @@ The installer qualification now includes synthetic conversation rows and separat
 and consent-off profiles. The first budgeted playback run exposed an underrun after a slow
 first chunk. Preview.3 buffers the rest of that utterance while input capture stays available.
 Both preview.3 budgeted runs passed audio delivery. One of two passed verified interruption.
-Repeatable interruption and the hosted installer lifecycle remain open. GitHub Actions
-requires restored capacity for the hosted checks.
+The subsequent [hosted Windows run](https://github.com/khisanthax/Klippy-Assistant/actions/runs/45027340828)
+passed all nine preview.3 gates. Owner-room interruption remains open.
 [Preview.3 evidence](benchmarks/preview83-release-status.json) and [earlier failed run](benchmarks/preview82-release-status.json).
 
 ## Printer capability / safety limits registry - historical 0.8.0-preview.1 candidate

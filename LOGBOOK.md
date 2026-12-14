@@ -1,5 +1,33 @@
 # Logbook
 
+## 2026-12-13 - Conversation repairs and playback receipts, preview.4 candidate
+
+The December review led to six work items. This branch includes automatic
+printer names and active heater bounds, deterministic question introductions
+and same-heater restarts, single-use requests for missing information, narrow
+speech terminology handling, independent speech delivery results and a new
+installer candidate. The prior preview.3 evidence does not qualify this source.
+
+Clarifications keep the printer, session, input source and name revision.
+Uncertain heater words require an explicit heater reply. A repaired command
+requires a separate SafetyEngine confirmation even when routine prompts are off.
+An expiry test exposed a leftover draft after the microphone window ended.
+Clearing it before the wake check fixed the test. Unverified wakes, competing
+targets and failed prompt delivery do not authorize writes.
+
+Speech now distinguishes clean delivery from mute, interruption, dropped jobs,
+generation errors and playback faults. The history table shows the request and
+delivery separately. A near-real-time first sentence now waits for complete
+audio to prevent starvation when the next sentence takes longer. The earlier
+owner log cannot establish the exact cause of every old playback failure.
+
+The initial local Windows run passed 1,014 tests in 95.37 seconds, including
+56 new cases. Ruff passed. Testing used synthetic data and simulated printers.
+Short temperature questions and the wording for malformed targets were refined
+after that run. Recheck the final source in hosted Windows qualification and
+verify the exact installer digest and evidence. Keep v0.8 unpublished pending
+owner approval. Real-room transcription and physical acceptance remain open.
+
 ## 2026-12-13 - Automatic printer names and active heater limits
 
 Read-only verification confirmed that an enrolled printer exposed its Mainsail

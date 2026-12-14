@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from dataclasses import dataclass
 
 from .clarification import Choice, macro_intent, registry_signature, request_key
 from .diagnostics import current, timings
@@ -18,7 +19,17 @@ from .dialogue import (
     preferences as dialogue_preferences,
 )
 from .domain import Action, Intent, StrictModel
-from .language import cancellation, clarification, heat_intent, heating_request, normalize
+from .language import (
+    HEAT,
+    HeatFragment,
+    cancellation,
+    clarification,
+    heat_fragment,
+    heat_intent,
+    heating_request,
+    normalize,
+    spoken_phrasing,
+)
 from .macros import candidates, words
 from .moonraker import ConnectionFailure
 from .presentation import Response
@@ -33,6 +44,16 @@ class Interpretation(StrictModel):
     question: str | None = None
 
 
+@dataclass(frozen=True)
+class HeatQuestion:
+    printer_id: str | None
+    session: str
+    source: str
+    names: int
+    fragment: HeatFragment | None = None
+    request: str | None = None
+
+
 class Conversation:
     """Ephemeral control context; optional history receives only consent-filtered audit fields."""
 
@@ -40,6 +61,7 @@ class Conversation:
         self.engine, self.llm, self.clock, self.timeout = engine, llm, clock, timeout
         self.session = Session(clock, timeout)
         self.draft = None
+        self.heat_question = None
         self.generation = 0
         self.interpretation_task = None
         self.queries = queries
@@ -49,6 +71,9 @@ class Conversation:
         self.dialogue_topic = None
 
     def expire_choice(self):
+        if self.heat_question and (self.clock() >= self.until
+                                   or self.heat_question.session != self.session.session_id):
+            self.heat_question = None
         choice = self.choice
         if choice and (
             self.engine.store.get("selected") != choice.printer_id
@@ -165,6 +190,7 @@ class Conversation:
             task.get_loop().call_soon_threadsafe(task.cancel)
 
     def clear(self, reason="cleared"):
+        self.heat_question = None
         if self.choice:
             self.engine.audit(
                 "clarification_canceled", trace=self.choice.trace, outcome="canceled", reason=reason
@@ -180,6 +206,7 @@ class Conversation:
 
     def interrupt(self, *, activate=True):
         """Stop stale interpretation without changing an already-reviewed pending action."""
+        self.heat_question = None
         deadline = self.session.deadline
         self.generation += 1
         self._cancel_interpretation()
@@ -200,6 +227,7 @@ class Conversation:
             return None
         if self.clock() >= self.until:
             self.draft = None
+            self.heat_question = None
             self.last_query = None
             self.dialogue_topic = None
             if source == "voice":
@@ -269,6 +297,13 @@ class Conversation:
             return None
         if wake:
             text = text[wake.end() :].strip()
+        question, self.heat_question = self.heat_question, None
+        if question and (question.session != self.session.session_id or question.source != source
+                         or question.names != self.engine.store.name_revision
+                         or question.printer_id != self.engine.store.get("selected")):
+            if question.fragment and question.fragment.complete(text):
+                raise Rejected("Please repeat the heating request with the printer name.", code="heat_detail_needed")
+            question = None
         if not text:
             self.until = self.clock() + self.timeout
             return "I'm listening."
@@ -277,11 +312,14 @@ class Conversation:
         self.until = self.clock() + self.timeout
         if text in {"stop talking", "be quiet"}:
             return "speech_stopped"
+        text, repaired = spoken_phrasing(text)
+        if repaired:
+            self.engine.audit("speech_repair", diagnostic="heat_restart_or_filler")
         is_query = information_request(text)
         if cancellation(text):
             if self.choice:
                 self.engine.audit("clarification_canceled", trace=self.choice.trace, outcome="canceled")
-            had_clarification = bool(self.draft or self.choice)
+            had_clarification = bool(self.draft or self.choice or question)
             message = self.engine.cancel()
             self.draft = None
             self.choice = None
@@ -292,6 +330,10 @@ class Conversation:
             self.draft = None
             self.choice = None
             return "What would you like to change? Please restate the complete request. I won't act while we're clarifying it."
+        if question and text in {"confirm", "yes", "yeah", "okay", "ok"}:
+            self.engine.cancel()
+            raise Rejected("Please specify the missing detail in a new request. Nothing is ready to confirm.",
+                           code="heat_detail_needed")
         if text == "confirm":
             token = (
                 (confirmation_token or "")
@@ -352,6 +394,15 @@ class Conversation:
         # Any other utterance cancels the prior action before interpretation, including failures.
         self.engine.cancel()
         store = self.engine.store
+        if question and question.fragment:
+            completed = question.fragment.complete(text)
+            if completed:
+                text, repaired = completed, True
+                self.engine.audit("heat_detail_supplied")
+            elif re.fullmatch(r"(?:the )?(?:bed|nozzle|extruder|hotend)|[+-]?\d+(?:\.\d+)?(?: degrees)?", text):
+                raise Rejected("Please specify the heater and temperature together.", code="heat_detail_needed")
+        if not self.draft and re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?: degrees?)?(?: ?[cf]| celsius| fahrenheit)?", text):
+            raise Rejected("Please specify what you want to set and on which printer.", code="heat_detail_needed")
         name_revision = None
         with store.lock:
             printers = store.printers()
@@ -370,6 +421,9 @@ class Conversation:
                 self.draft = None
             self.engine.select(mentioned[0].id, name_revision=name_revision)
             text = remove_names(mentioned[0], text)
+            if question and question.request and not text:
+                text, repaired = question.request, True
+                self.engine.audit("heat_printer_supplied")
         selected = self.engine.store.get("selected")
         active = next((p for p in printers if p.id == selected), None)
         if active:
@@ -381,6 +435,10 @@ class Conversation:
             printer = next((p for p in printers if p.id == selected and p.approved), None)
             return f"You're using {printer.name}." if printer else "Which printer would you like to use?"
         if not selected:
+            if HEAT.fullmatch(text):
+                self.heat_question = HeatQuestion(None, self.session.session_id, source, store.name_revision,
+                                                  request=text)
+                raise Rejected("Which printer should I use for that temperature?", code="heat_detail_needed")
             raise Rejected("Select an approved printer first")
         selection = re.fullmatch(
             r"(?:please )?(?:switch(?: printers)? to|change printers to|select|use|go back to)(?: my| the)?(?: printer)?",
@@ -401,6 +459,24 @@ class Conversation:
             motion = parse_motion(text, selected)
         except LimitsUnavailable as exc:
             raise Rejected(str(exc), code="motion_needs_clarification") from None
+        if heating_request(text):
+            fragment = heat_fragment(text)
+            if fragment and active and active.approved:
+                self.draft = None
+                self.heat_question = HeatQuestion(selected, self.session.session_id, source, store.name_revision,
+                                                  fragment=fragment)
+                if fragment.heater:
+                    message = f"What temperature should I set for the {fragment.heater} on {active.name}?"
+                else:
+                    message = f"Which heater on {active.name} should I set to {fragment.target}, the bed or the nozzle?"
+                raise Rejected(message, code="heat_word_uncertain" if fragment.uncertain else "heat_detail_needed")
+            if re.fullmatch(r"(?:heat|warm|set temperature)", text):
+                raise Rejected("Which heater and temperature would you like?", code="heat_detail_needed")
+        elif not is_query and re.search(r"\b(?:bed|bad|nozzle|hotend) (?:temp|temperature)\b", text) and (
+                len(re.findall(r"\b(?:bed|bad|nozzle|hotend)\b", text)) > 1
+                or not re.match(r"^(?:run|execute|start)\b", text)):
+            raise Rejected("Which did you mean, check the temperature or set it? Please repeat the request.",
+                           code="heat_word_uncertain")
         heat = heat_intent(text, selected)
         explanation_followup = (
             text
@@ -442,14 +518,6 @@ class Conversation:
         self.last_query = None
         intent = None
         interpreted = False
-        if re.fullmatch(
-            r"(?:please )?(?:heat|warm|set)(?: the)? (?:nozzle|extruder|bed)(?: temperature)?", text
-        ):
-            raise Rejected("What temperature would you like? Please include the heater name and temperature.")
-        if text in {"heat", "warm", "set temperature"}:
-            raise Rejected(
-                "Which heater and temperature would you like? For example, ask to heat the bed to 60 degrees."
-            )
         if self.draft and self.draft.printer_id == selected:
             macro = self.engine.store.macros(selected).get(self.draft.macro)
             if macro:
@@ -544,7 +612,7 @@ class Conversation:
         try:
             return await self.engine.propose(
                 intent, defer_confirmation=defer_confirmation, force_confirmation=interpreted,
-                name_revision=name_revision,
+                name_revision=name_revision, clarified=repaired and intent.action == Action.HEAT,
             )
         except NeedsParameter:
             self.draft = intent

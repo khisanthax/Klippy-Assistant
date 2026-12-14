@@ -1,4 +1,4 @@
-Klippy Assistant 0.8.0-preview.3 - Capability Limits Engineering Preview
+Klippy Assistant 0.8.0-preview.4 - Conversation and Capability Limits Engineering Preview
 
 This package is unsigned and is not a stable v1.0 release.
 
@@ -19,6 +19,8 @@ See README.md for backup, reset, data removal and known limitations.
 
 Optional local history is OFF by default, with separate text consent. No audio recordings.
 Grounded dialogue, inner follow-up countdown and clarification choices retain safety checks.
+History reports the request outcome and speech delivery separately. Detected printer
+names and repaired heating requests require explicit confirmation before execution.
 
 Active configuration limits are discovered per approved printer. Existing owner heater caps
 remain restrictive. Direct single-axis XYZ movement supports verified Cartesian/CoreXY only;

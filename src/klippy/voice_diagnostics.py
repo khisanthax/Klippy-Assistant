@@ -27,7 +27,7 @@ DEFINITIONS = {
     "microphone_ready": Definition("microphone_ready", "device", "Microphone ready."),
     "speech_queue_full": Definition("speech_queue_full", "asr_queue", "Speech recognition is busy. Please wake Klippy and repeat.", True),
     "playback_delivery_failed": Definition("playback_delivery_failed", "playback", "Speech playback failed. The reply is still available in Klippy.", True),
-    "tts_unavailable": Definition("tts_unavailable", "tts", "Speech playback failed. The reply is still available in Klippy.", True),
+    "tts_unavailable": Definition("tts_unavailable", "tts", "I couldn't generate speech. The reply is still available in Klippy.", True),
     "processing_timeout": Definition("processing_timeout", "conversation", "The response took too long. Open Klippy for details.", True),
     "application_error": Definition("application_error", "application", "Klippy couldn't finish the request. Open Klippy for details.", True),
     "printer_alert": Definition("printer_alert", "monitoring", "A printer alert needs attention. Open Klippy for details.", True),

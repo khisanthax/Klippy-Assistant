@@ -102,7 +102,7 @@ def test_final_manifest_binds_every_runtime_to_one_installer(tmp_path, preview_e
     tests = tmp_path / "test-results"
     tests.mkdir()
     suite_xml = '<testsuites><testsuite tests="{}" failures="0" errors="0" skipped="0"/></testsuites>'
-    (tests / "test-results.xml").write_text(suite_xml.format(924))
+    (tests / "test-results.xml").write_text(suite_xml.format(1014))
     for consent in ("on", "off"):
         base = tmp_path / ("installer-qualification-evidence-" + consent)
         installed = base / "installer-qa"
@@ -119,9 +119,9 @@ def test_final_manifest_binds_every_runtime_to_one_installer(tmp_path, preview_e
     def verdict():
         return module.evaluate(tmp_path, source, run, attempt)
     assert verdict()["qualified_for_publication"]
-    (tests / "test-results.xml").write_text(suite_xml.format(923))
+    (tests / "test-results.xml").write_text(suite_xml.format(1013))
     assert verdict()["gates"]["source_tests"] == "failed"
-    (tests / "test-results.xml").write_text(suite_xml.format(924))
+    (tests / "test-results.xml").write_text(suite_xml.format(1014))
     result["source_sha"] = "d" * 40
     (installed / "results.json").write_text(json.dumps(result))
     assert not verdict()["qualified_for_publication"]

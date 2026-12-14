@@ -88,6 +88,8 @@ class InteractionHistory:
             "voice_stage",
             "query_subject",
             "query_method",
+            "delivery",
+            "delivery_reason",
             "session_state",
             "attempt_id",
             "event_id",
@@ -96,7 +98,8 @@ class InteractionHistory:
             "orb_to",
         ):
             if isinstance(fields.get(key), (str, int)):
-                if key in {"source", "intent", "query", "diagnostic", "reason",'command', 'voice_stage', 'query_subject', 'query_method', 'session_state', 'event_status', 'orb_from', 'orb_to'}:
+                if key in {"source", "intent", "query", "diagnostic", "reason", "delivery", "delivery_reason",
+                           'command', 'voice_stage', 'query_subject', 'query_method', 'session_state', 'event_status', 'orb_from', 'orb_to'}:
                     result[key] = (
                         fields[key]
                         if isinstance(fields[key], str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", fields[key])

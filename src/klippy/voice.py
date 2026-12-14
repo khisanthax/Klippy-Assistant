@@ -281,15 +281,17 @@ class VoiceLoop:
                                  if k in {"input_peak", "input_rms", "input_zero_frames", "dsp_max_work_ms", "dsp_queue_delay_ms"}}
         self.on_state(value)
 
-    def interrupt(self):
-        epoch = self.playback.interrupt()
+    def interrupt(self, reason="interrupted", *, expected=None):
+        epoch = self.playback.interrupt(reason, expected=expected)
+        if epoch is None:
+            return None
         self.levels.clear()
         self.speaking.clear()
         return epoch
 
-    def reset_session(self):
+    def reset_session(self, reason="session_reset"):
         self.count("session_resets")
-        self.interrupt()
+        self.interrupt(reason)
         self.session.clear()
         self.reset_requested.set()
 
@@ -297,30 +299,42 @@ class VoiceLoop:
         self.closed.set()
         self.enabled.clear()
         self.capture_ready.clear()
-        self.interrupt()
+        self.interrupt("closed")
         self.session.clear()
         while not self.speech.empty():
             try:
                 job = self.speech.get_nowait()
-                self.on_delivery(job[2], False)
+                self._drop(job, "closed")
             except queue.Empty:
                 break
         for thread in self.threads:
             thread.join(timeout=4)
         self.asr_pool.shutdown(wait=True, cancel_futures=True)
 
+    def _drop(self, job, reason):
+        _, _, token, trace, hold, _ = job
+        self.session.finish(hold, refresh=False)
+        self.on_delivery(token, False)
+        if self.history:
+            self.history.record("speech_dropped", trace=trace, delivery="dropped", delivery_reason=reason)
+
     def say(self, text, token=None, trace=None):
         if self.closed.is_set():
+            self.on_delivery(token, False)
             return
         hold = self.session.begin_active()
+        if trace is None:
+            trace = timings.new()
         job = (self.epoch, text[:600], token, trace, hold, self.clock())
+        if len(text) > 600 and token is not None:
+            self._drop(job, "review_too_long")
+            return
         try:
             self.speech.put_nowait(job)
         except queue.Full:
             try:
                 old = self.speech.get_nowait()
-                self.session.finish(old[4])
-                self.on_delivery(old[2], False)
+                self._drop(old, "queue_full")
             except queue.Empty:
                 pass
             self.speech.put_nowait(job)
@@ -333,6 +347,8 @@ class VoiceLoop:
                 continue
             context = current.set(trace)
             success = False
+            stream = failure = None
+            stage = "tts"
             try:
                 if epoch != self.epoch:
                     continue
@@ -365,11 +381,13 @@ class VoiceLoop:
                         elif rate != converter.source:
                             raise ValueError('TTS changed sample rate mid-utterance')
                         # SDK progress describes completed sentence groups.
-                        if first_chunk and 0 < progress < 1 and len(pcm):
-                            now = time.monotonic()
-                            duration = len(pcm)/rate
-                            self.playback.buffer_first_chunk(epoch, stream, now-synth_began, duration, progress)
-                        first_chunk = False
+                        if first_chunk and len(pcm):
+                            if 0 < progress < 1:
+                                self.playback.buffer_first_chunk(epoch, stream, time.monotonic()-synth_began,
+                                                                 len(pcm)/rate, progress)
+                            else:
+                                self.playback.defer_start(epoch, stream, 0, complete_first=True)
+                            first_chunk = False
                         timings.mark("tts_first_pcm")
                         self.playback.enqueue(converter.push(pcm),epoch,stream=stream)
                 def cancelled():
@@ -377,6 +395,8 @@ class VoiceLoop:
                 if isinstance(self.backend, SherpaBackend):
                     audio = self.backend.synthesize(text, cancelled=cancelled, on_chunk=chunk,
                                                     on_progress=observed_progress)
+                    if cancelled():
+                        continue
                     if converter is None:
                         chunk(audio.samples,audio.sample_rate)
                     self.playback.enqueue(converter.finish(),epoch,stream=stream,final=True)
@@ -387,6 +407,11 @@ class VoiceLoop:
                         self.audio_metrics.peak('source_peak',float(np.max(np.abs(pcm))))
                     converted = SpeechResampler(audio.sample_rate).push(pcm,final=True)
                     self.playback.enqueue(converted,epoch,stream=stream,final=True)
+                if cancelled():
+                    continue
+                stage = "playback"
+                if self.history:
+                    self.history.record("synthesis_finished", trace=trace, delivery="buffered")
                 deadline = time.monotonic() + 90
                 while self.playback.remaining and not cancelled():
                     if time.monotonic() >= deadline:
@@ -397,25 +422,40 @@ class VoiceLoop:
                 while time.monotonic() < tail_end and not cancelled():
                     self.closed.wait(.02)
                 success = not cancelled() and self.playback.receipt(epoch,stream)
-                timings.mark("playback_complete")
+                if success:
+                    timings.mark("playback_complete")
             except Exception:
-                if epoch == self.epoch:
-                    self.interrupt()
-                    self.report_state("Speaker or speech model unavailable; text remains accessible")
+                reason = "synthesis_error" if stage == "tts" else "playback_timeout"
+                new_epoch = self.interrupt(reason, expected=epoch)
+                if new_epoch is not None:
+                    failure = reason
+                    if stage == "tts":
+                        self.report_state("Speech model unavailable; text remains accessible", new_epoch, code="tts_unavailable")
+                    else:
+                        self.report_state("Speech playback timed out", new_epoch, code="playback_delivery_failed")
             finally:
+                reason = None if success else failure or self.playback.delivery_reason(epoch, stream)
+                if success:
+                    delivery, event = "delivered", "playback_complete"
+                elif reason in {"synthesis_error", "silent_pcm"}:
+                    delivery, event = "synthesis_failed", "synthesis_failed"
+                elif reason in {"muted", "interrupted", "barge_in", "closed", "superseded", "session_reset"}:
+                    delivery, event = "muted" if reason == "muted" else "interrupted", "playback_interrupted"
+                else:
+                    delivery, event = "playback_failed", "playback_failed"
                 if epoch == self.epoch:
                     self.speaking.clear()
                 self.session.finish(hold, refresh=success or (epoch == self.epoch and not self.closed.is_set()),response=success)
                 self.on_delivery(token, success)
                 if self.history:
-                    self.history.record('playback_complete' if success else 'playback_failed',trace=trace,
-                                        spoken_response=str(text),followup_active=self.clock()<self.session.until,
-                                        diagnostic=None if success else 'playback_delivery_failed')
+                    self.history.record(event, trace=trace, delivery=delivery, delivery_reason=reason,
+                                        spoken_response=str(text), followup_active=self.clock()<self.session.until)
                     self.history.update_timings(timings.snapshot())
-                if not success and epoch == self.epoch and not self.closed.is_set():
-                    self.report_state("Speech playback failed; text remains accessible", epoch,
-                                      code="playback_delivery_failed")
-                self.report_state("Speech finished" if success else "Speech interrupted or failed", epoch)
+                if success:
+                    self.report_state("Speech finished", epoch)
+                elif epoch == self.epoch and not self.closed.is_set():
+                    self.report_state("Speech delivery failed; text remains accessible", epoch,
+                                      code="tts_unavailable" if delivery == "synthesis_failed" else "playback_delivery_failed")
                 current.reset(context)
 
     def _render(self, frames):
@@ -557,7 +597,7 @@ class VoiceLoop:
             return
         if wake and near_end:
             self.wake_at = now
-            epoch = self.epoch if accepted_probe else self.interrupt()
+            epoch = self.epoch if accepted_probe else self.interrupt("barge_in")
             if not accepted_probe:
                 self.on_wake(epoch)
             self.wake_attempt = uuid.uuid4().hex
@@ -620,7 +660,7 @@ class VoiceLoop:
                 text = self.backend.transcribe(samples).strip()
                 if (epoch == self.epoch and self.enabled.is_set() and not self.closed.is_set()
                         and WAKE_PREFIX.match(text) and not self._is_own_text(text)):
-                    new_epoch = self.interrupt()
+                    new_epoch = self.interrupt("barge_in")
                     self.on_wake(new_epoch)
                     try:
                         self.detected_wakes.put_nowait(new_epoch)
@@ -763,7 +803,7 @@ class VoiceLoop:
                 continue
             if discontinuity or len(near) != FRAME:
                 self.count("discontinuities")
-                self.reset_session()
+                self.reset_session("audio_discontinuity")
                 self.report_state("Audio discontinuity; please wake Klippy and repeat")
                 continue
             try:
@@ -777,7 +817,7 @@ class VoiceLoop:
                 finally:
                     self.audio_metrics.processing(time.perf_counter()-began, self.capture_queue_delay)
             except Exception:
-                self.reset_session()
+                self.reset_session("audio_processing_unavailable")
                 self.report_state("Audio processing unavailable; no request sent")
 
     def _devices(self):
@@ -828,11 +868,11 @@ class VoiceLoop:
                             self.report_state("Default audio device changed; reconnecting")
                             break
                 self.capture_ready.clear()
-                self.reset_session()
+                self.reset_session("device_changed" if self.enabled.is_set() == capturing else "session_reset")
             except Exception as exc:
                 self.capture_ready.clear()
                 self.last_device_error = type(exc).__name__ + ": " + str(exc)
-                self.reset_session()
+                self.reset_session("audio_device_unavailable")
                 self.report_state("Microphone or speaker unavailable; retrying safely")
                 last_ids = None
                 self.closed.wait(2)

@@ -2,6 +2,7 @@
 import math
 import re
 import unicodedata
+from dataclasses import dataclass
 from decimal import Decimal, localcontext
 
 from .domain import Action, Intent
@@ -97,29 +98,94 @@ def clarification(text):
 PREFIX = r"(?:(?:please|can you|could you|would you|will you) )*"
 HEAT_START = re.compile(r"^" + PREFIX + r"(?:(?:heat|warm|bring)\b|set\b(?=.*\b"
                         r"(?:nozzle|hotend|hot end|extruder|temperature|heater|bed(?! mesh\b))\b))")
-HEAT = re.compile(PREFIX + r"(?:heat|warm|set|bring) (?:the |my )?"
-                  r"(?P<heater>nozzle|hotend|hot end|extruder|bed|heated bed)(?: temperature)? "
-                  r"(?:up to |to |at )?(?P<value>[+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*"
-                  r"(?P<unit>(?:degrees?\s*)?(?:celsius|fahrenheit|c|f)?)?"
+HEATER = r"nozzle|hotend|hot end|extruder|bed|heated bed"
+TARGET = (r"(?P<value>[+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*"
+          r"(?P<unit>(?:degrees?\s*)?(?:celsius|fahrenheit|c|f)?)?")
+HEAT_VERB = PREFIX + r"(?:heat|warm|set|bring) (?:the |my )?"
+HEAT = re.compile(HEAT_VERB + rf"(?P<heater>{HEATER})(?: temperature)? "
+                  r"(?:up to |to |at )?" + TARGET +
                   r"(?: (?:on|for)(?: the| my)?(?: printer)?)?(?: please)?")
 
 
 def incomplete_heat(text):
-    return bool(re.fullmatch(PREFIX + r"(?:heat|warm|set|bring) (?:the |my )?"
-                             r"(?:nozzle|hotend|hot end|extruder|bed|heated bed)(?: temperature)?"
-                             r"(?: up to| to| at)?", normalize(text)))
+    return heat_fragment(normalize(text)) is not None
+
+
+@dataclass(frozen=True)
+class HeatFragment:
+    heater: str | None = None
+    target: str | None = None
+    uncertain: bool = False
+
+    def complete(self, reply):
+        """Only an entire explicit missing value can finish a fragment."""
+        if self.heater and re.fullmatch(r"(?:to |at )?" + TARGET, reply):
+            return f"heat {self.heater} {reply}"
+        if self.target and re.fullmatch(rf"(?:the )?(?:{HEATER})", reply):
+            return f"heat {reply} to {self.target}"
+        return None
+
+
+def heat_fragment(text):
+    missing_target = re.fullmatch(HEAT_VERB + rf"({HEATER})(?: temperature)?(?: up to| to| at)?", text)
+    if missing_target:
+        return HeatFragment(heater="bed" if "bed" in missing_target[1] else "nozzle")
+    missing_heater = re.fullmatch(
+        HEAT_VERB + r"(?:(?P<unclear>bad)(?: temperature)? |temperature )?(?:up to |to |at )?(?P<target>"
+        + TARGET + r")(?: (?:on|for)(?: the| my)?(?: printer)?)?(?: please)?", text)
+    if missing_heater:
+        return HeatFragment(target=missing_heater["target"], uncertain=bool(missing_heater["unclear"]))
+
+
+def spoken_phrasing(text):
+    """Narrow repairs after wake verification. Never strip negation or qualify a confirmation."""
+    rest = re.sub(r"^(?:(?:that is good|sounds good|thank you|thanks|great|okay|ok|well|um|uh|alright) )+", "", text)
+    if re.fullmatch(r"(?:the )?(?:bed|hotend|nozzle|extruder) temp(?:erature)?", rest):
+        rest = "what is " + rest
+    question = re.match(r"^(?:what|how|where|when|why|is|are|was|which|tell me|show me|check)\b", rest)
+    if question:
+        rest = re.sub(r"\btemps\b", "temperatures", rest)
+        rest = re.sub(r"\btemp\b", "temperature", rest)
+        rest = re.sub(r"\bbad (?=temperature\b)", "bed ", rest)
+        return rest, False
+    if not heating_request(rest) and not re.match(
+            PREFIX + r"set\b.*\b(?:temp|bad)\b", rest):
+        return text, False
+    rest = re.sub(r"\btemp\b", "temperature", rest)
+    # A restart can discard only a complete duplicate or a value-free, same-heater
+    # prefix. A named printer, second target, negation or extra action stays intact.
+    starts = list(re.finditer(r"\b(?:heat|warm|set|bring)\b", rest))
+    if len(starts) == 2:
+        index = starts[1].start()
+        first = re.sub(r" (?:sorry|i mean|actually|sorry i mean)$", "", rest[:index].strip())
+        last = rest[index:]
+        before = heat_fragment(first)
+        whole = HEAT.fullmatch(last)
+        if (first == last and whole) or (
+            before and before.heater and whole
+            and before.heater == ("bed" if "bed" in whole["heater"] else "nozzle")
+        ):
+            rest = last
+    return rest, rest != text
 
 
 def heating_request(text):
-    return bool(HEAT_START.match(normalize(text)))
+    value = normalize(text)
+    return bool(HEAT_START.match(value) or re.match(PREFIX + r"set\b.*\bbad (?:to |at )?[+-]?\d", value))
 
 
 def heat_intent(text, printer_id):
     text = normalize(text)
-    if not HEAT_START.match(text):
+    if not heating_request(text):
         return None
     match = HEAT.fullmatch(text)
     if match is None or len(match['value']) > 24:
+        if re.fullmatch(HEAT_VERB + rf"[\w -]+ (?:{HEATER})(?: temperature)? (?:to |at )?" + TARGET, text):
+            raise Rejected("Which printer did you mean? Please repeat the request using an enrolled name.",
+                           code="heat_printer_unclear")
+        if re.match(HEAT_VERB + rf"(?:{HEATER})\b", text):
+            raise Rejected("What single temperature should I use? Please repeat the heater and target together.",
+                           code="heat_target_unclear")
         raise Rejected("Which printer, heater and target temperature do you mean? For example: heat the nozzle to 90.",
                        code="heat_request_incomplete_or_ambiguous")
     with localcontext() as context:

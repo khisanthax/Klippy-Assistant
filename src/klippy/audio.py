@@ -71,6 +71,8 @@ class Playback:
         self.audible_samples = self.prefill = 0
         self.not_before = 0.0
         self.complete_first = False
+        self.fault_reason = None
+        self.interruptions = deque(maxlen=16)
         self.stats = dict.fromkeys(('queue_underruns','missing_samples','device_underflows','device_overflows','device_status_events',
                                    'clipped_samples','invalid_pcm','prefill_frames','complete_pcm_fallbacks'),0)
 
@@ -80,6 +82,7 @@ class Playback:
                 return None
             self.stream_token += 1
             self.producing, self.started, self.faulted = True, False, False
+            self.fault_reason = None
             self.starving = False
             self.audible_samples = 0
             self.prefill, self.not_before = prefill, 0.0
@@ -91,7 +94,9 @@ class Playback:
             return
         # If the producer already trails playback, one chunk cannot predict how
         # long the remaining sentences take. EOF supplies the delivery boundary.
-        complete_first = elapsed >= seconds
+        # Reserve some headroom for a slower second sentence. Fast synthesis
+        # still streams, but marginal producers wait for the complete utterance.
+        complete_first = elapsed >= seconds * .8 or seconds - elapsed < .12
         delay = max(0.0, .12 - (seconds - elapsed) * (1 / progress - 1)) if not complete_first else 0.0
         self.defer_start(generation, stream, self.clock() + delay, complete_first=complete_first)
 
@@ -112,13 +117,25 @@ class Playback:
             self.stats[kind] += count
             if (generation,stream) == (self.generation,self.stream_token) and self.audible_samples:
                 self.faulted = True
+                self.fault_reason = self.fault_reason or kind
+
+    def delivery_reason(self, generation, stream):
+        with self.lock:
+            if generation != self.generation:
+                return next((reason for old, reason in self.interruptions if old == generation), "interrupted")
+            if stream != self.stream_token:
+                return "superseded"
+            return self.fault_reason or ("silent_pcm" if not self.audible_samples else "incomplete_pcm")
 
     def diagnostics(self):
         with self.lock:
             return dict(self.stats)
 
-    def interrupt(self):
+    def interrupt(self, reason="interrupted", *, expected=None):
         with self.lock:
+            if expected is not None and expected != self.generation:
+                return None
+            self.interruptions.append((self.generation, reason))
             self.generation += 1
             self.blocks.clear()
             self.offset = self.remaining = 0
@@ -180,6 +197,7 @@ class Playback:
                     self.stats['queue_underruns'] += 1
                 self.stats['missing_samples'] += size-at
                 self.faulted = True
+                self.fault_reason = self.fault_reason or "queue_underrun"
                 self.started = False
                 self.starving = True
             elif at:

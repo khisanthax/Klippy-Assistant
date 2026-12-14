@@ -6,14 +6,21 @@ The **0.8 capability limits candidate** adds per-printer active configuration di
 stricter owner limits, and mandatory reviewed single-axis relative/absolute movement on
 verified Cartesian/CoreXY setups. Unsupported kinematics/transforms and ambiguous bed
 directions block safely. Firmware heater limits intersect existing local caps. See
-[Printer capabilities and limits](docs/PRINTER_LIMITS.md) and the [preview.3 qualification record](benchmarks/preview83-release-status.json).
-The unpublished preview.3 candidate passed 922 local Windows tests and Ruff. It checks for
-cancellation and changes to the reviewed policy immediately before transmission. Restored
-printers require a separate limits review. Slow multi-sentence speech waits for complete
-audio when the first group takes its full playback duration to generate. The Actions
-budget blocks hosted Windows installer qualification. Both budgeted runs passed playback
-delivery. One of two passed the synthetic interruption check. Firmware limits
-never prove physical clearance.
+[Printer capabilities and limits](docs/PRINTER_LIMITS.md). Firmware limits never prove
+physical clearance. Restored printers require a separate limits review.
+
+**0.8.0-preview.4** adds recognition of reported printer names, common conversational
+introductions and same-heater restarts. Try “Thanks, what's the bed temp on Atlas One?”
+or “Heat the bed” followed by “Fifty five degrees”. If a heater name sounds unclear,
+say “bed” or “nozzle” when asked. Klippy requires a separate confirmation for a
+repaired request. Changing printers, muting, canceling or leaving the session clears
+unfinished requests. Conflicting targets require a fresh request.
+
+Optional local history now shows the request result and speech delivery separately.
+A delivered response requires audible samples and a clean playback receipt. A mute
+or interruption can end playback without changing the result of the printer query.
+The earlier [hosted preview.3 run](https://github.com/khisanthax/Klippy-Assistant/actions/runs/45027340828)
+applies only to its original source.
 
 Current engineering preview **[0.7.2-preview.1](https://github.com/khisanthax/Klippy-Assistant/releases/tag/v0.7.2-preview.1)** fixes spatial query routing:
 Z-height/elevation/coordinate questions and axis follow-ups use deterministic matching and

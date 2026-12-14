@@ -92,14 +92,14 @@ class HistoryPage(QWidget):
         row.addWidget(self.search)
         self.search.textChanged.connect(self.reload)
         layout.addLayout(row)
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Time", "Printer", "User / ASR heard", "Klippy replied", "Result"]
+            ["Time", "Printer", "User / ASR heard", "Klippy replied", "Request", "Speech"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setWordWrap(False)
-        for column, width in [(0, 195), (1, 120), (2, 210), (4, 125)]:
+        for column, width in [(0, 170), (1, 105), (2, 190), (4, 120), (5, 125)]:
             self.table.setColumnWidth(column, width)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.itemSelectionChanged.connect(self.details)
@@ -190,6 +190,7 @@ class HistoryPage(QWidget):
                 row.get("user_transcript", "Not recorded"),
                 row.get("response", "Not recorded"),
                 row["outcome"],
+                row.get("delivery", "unknown" if "playback_failed" in row["events"] else "—").replace("_", " "),
             ]
             for column, value in enumerate(values):
                 self.table.setItem(index, column, QTableWidgetItem(str(value)))

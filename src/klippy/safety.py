@@ -321,7 +321,8 @@ class SafetyEngine:
         )
         return Validation(client, state, script, binding, motion_review, record)
 
-    async def propose(self, intent: Intent, *, defer_confirmation=False, force_confirmation=False, name_revision=None):
+    async def propose(self, intent: Intent, *, defer_confirmation=False, force_confirmation=False, name_revision=None,
+                      clarified=False):
         initial = self.generation
         async with self.lock:
             if initial != self.generation:
@@ -367,6 +368,8 @@ class SafetyEngine:
                 else ""
             )
             provenance = "Model interpretation requires explicit review. " if force_confirmation else ""
+            if clarified:
+                force_confirmation = True
             if name_revision is None:
                 name_revision = self.store.selection_revision(intent.printer_id)
             if name_revision is not None:

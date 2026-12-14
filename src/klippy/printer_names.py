@@ -49,6 +49,10 @@ def complete_heat(text, printer_id):
 
 def name_spans(printer, text):
     labels = {normalize(n) for n in (printer.name, *printer.aliases)}
+    # Whisper may separate a short enrolled model name into letters and a number.
+    # Search all printers for both forms so a conflicting label stays ambiguous.
+    labels |= {re.sub(r"([a-z])(\d)", r"\1 \2", label) for label in labels
+               if re.fullmatch(r"[a-z]{1,3}\d{1,3}", label)}
     spans = [(match.start(), match.end()) for label in labels if label
              for match in re.finditer(r"(?<!\w)" + re.escape(label) + r"(?!\w)", text)]
     from .limits import LimitsUnavailable
@@ -70,12 +74,12 @@ def name_spans(printer, text):
     # An already complete request names a heater/value/unit, not another printer.
     # Otherwise a name is genuine only if removing that exact span leaves a full
     # heating request. This keeps 90 F intact in 'heat nozzle 90 F on F'.
-    if complete_heat(text, printer.id):
+    if complete_heat(text, printer.id) or incomplete_heat(text):
         return []
     genuine = []
     for start, end in spans:
         before, after = text[:start], text[end:]
-        position = (re.search(r"\b(?:nozzle|hotend|hot end|extruder|bed)\b", after)
+        position = (re.search(r"\b(?:nozzle|hotend|hot end|extruder|bed|bad|temperature)\b", after)
                     or re.search(r"\b(?:on|for)(?: the| my)?(?: printer)?\s*$", before))
         remaining = " ".join((before + " " + after).split())
         if position and (complete_heat(remaining, printer.id) or incomplete_heat(remaining)):
