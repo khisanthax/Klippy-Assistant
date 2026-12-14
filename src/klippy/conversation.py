@@ -29,11 +29,12 @@ from .language import (
     heating_request,
     normalize,
     spoken_phrasing,
+    uncertain_voice_heat,
 )
 from .macros import candidates, words
 from .moonraker import ConnectionFailure
 from .presentation import Response
-from .printer_names import matching, remove_names, with_discovered_names
+from .printer_names import matching, remove_names, with_discovered_names, with_spoken_number
 from .queries import QueryRequest, QueryService, QueryUnavailable, information_request, match_query
 from .safety import NeedsParameter, Rejected, validate_intent_fields
 from .session import Session
@@ -262,7 +263,7 @@ class Conversation:
             )
             return value
         except Rejected as exc:
-            needed = isinstance(exc, NeedsParameter) or str(exc).startswith(
+            needed = isinstance(exc, NeedsParameter) or exc.code in {"heat_detail_needed", "heat_word_uncertain"} or str(exc).startswith(
                 ("Which", "What", "Specify", "Please specify", "Please clarify", "Please identify")
             )
             self.engine.audit(
@@ -407,6 +408,8 @@ class Conversation:
         with store.lock:
             printers = store.printers()
             recognized = [with_discovered_names(p, store.discovered_names(p)) for p in printers]
+            if source == "voice" and (is_query or heating_request(text) or re.match(r"(?:switch to|select|use)\b", text)):
+                recognized = [with_spoken_number(p) for p in recognized]
             mentioned = matching(recognized, text)
             if len(mentioned) == 1:
                 local = next(p for p in printers if p.id == mentioned[0].id)
@@ -416,6 +419,10 @@ class Conversation:
             raise Rejected("Which single printer do you mean?")
         if mentioned and not mentioned[0].approved:
             raise Rejected("The named printer is not approved")
+        if not mentioned and is_query and re.search(r"\btemperatures?\b", text):
+            named = re.search(r"\b(?:on|for) (?:my |the )?(?:printer )?(.+)$", text)
+            if named and not re.fullmatch(r"(?:bed|nozzle|hotend|extruder|printer|this printer|it)", named[1]):
+                raise Rejected("Which enrolled printer should I check?", code="query_printer_unclear")
         if mentioned:
             if self.engine.store.get("selected") != mentioned[0].id:
                 self.draft = None
@@ -459,13 +466,19 @@ class Conversation:
             motion = parse_motion(text, selected)
         except LimitsUnavailable as exc:
             raise Rejected(str(exc), code="motion_needs_clarification") from None
-        if heating_request(text):
-            fragment = heat_fragment(text)
+        uncertain = uncertain_voice_heat(text) if source == "voice" else None
+        if uncertain or heating_request(text):
+            fragment = uncertain or heat_fragment(text)
             if fragment and active and active.approved:
                 self.draft = None
                 self.heat_question = HeatQuestion(selected, self.session.session_id, source, store.name_revision,
                                                   fragment=fragment)
-                if fragment.heater:
+                if uncertain and "keep" in text.split():
+                    message = f"Did you mean to set the {fragment.heater} on {active.name}? If so, what temperature?"
+                elif uncertain:
+                    message = (f"What temperature should I set for the {fragment.heater} on {active.name}? "
+                               "Please say just the number and unit.")
+                elif fragment.heater:
                     message = f"What temperature should I set for the {fragment.heater} on {active.name}?"
                 else:
                     message = f"Which heater on {active.name} should I set to {fragment.target}, the bed or the nozzle?"

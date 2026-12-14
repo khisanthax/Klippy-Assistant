@@ -103,7 +103,7 @@ TARGET = (r"(?P<value>[+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*"
           r"(?P<unit>(?:degrees?\s*)?(?:celsius|fahrenheit|c|f)?)?")
 HEAT_VERB = PREFIX + r"(?:heat|warm|set|bring) (?:the |my )?"
 HEAT = re.compile(HEAT_VERB + rf"(?P<heater>{HEATER})(?: temperature)? "
-                  r"(?:up to |to |at )?" + TARGET +
+                  r"(?P<link>up to |to |at )?" + TARGET +
                   r"(?: (?:on|for)(?: the| my)?(?: printer)?)?(?: please)?")
 
 
@@ -120,7 +120,8 @@ class HeatFragment:
     def complete(self, reply):
         """Only an entire explicit missing value can finish a fragment."""
         if self.heater and re.fullmatch(r"(?:to |at )?" + TARGET, reply):
-            return f"heat {self.heater} {reply}"
+            value = re.sub(r"^(?:to|at) ", "", reply)
+            return f"heat {self.heater} to {value}"
         if self.target and re.fullmatch(rf"(?:the )?(?:{HEATER})", reply):
             return f"heat {reply} to {self.target}"
         return None
@@ -161,12 +162,24 @@ def spoken_phrasing(text):
         last = rest[index:]
         before = heat_fragment(first)
         whole = HEAT.fullmatch(last)
-        if (first == last and whole) or (
+        if (first == last and (whole or before)) or (
             before and before.heater and whole
             and before.heater == ("bed" if "bed" in whole["heater"] else "nozzle")
         ):
             rest = last
     return rest, rest != text
+
+
+def uncertain_voice_heat(text):
+    """Ask for a new value. Never reinterpret a transcribed number or an uncertain verb."""
+    match = HEAT.fullmatch(text)
+    if match and not match["link"] and re.fullmatch(r"2\d\d(?:\.\d+)?", match["value"]):
+        # Whisper can join the word "to" to a two-digit target, including
+        # producing a plausible but unintended nozzle temperature.
+        return HeatFragment(heater="bed" if "bed" in match["heater"] else "nozzle", uncertain=True)
+    keep = re.fullmatch(PREFIX + rf"keep (?:the )?({HEATER})(?: temperature)?", text)
+    if keep:
+        return HeatFragment(heater="bed" if "bed" in keep[1] else "nozzle", uncertain=True)
 
 
 def heating_request(text):

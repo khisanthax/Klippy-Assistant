@@ -9,7 +9,7 @@ from test_discovered_names import discovery  # noqa: F401
 
 from klippy.audio import Playback
 from klippy.diagnostics import timings
-from klippy.domain import Intent
+from klippy.domain import Intent, Printer
 from klippy.history import InteractionHistory
 from klippy.safety import Rejected
 from klippy.voice import VoiceLoop
@@ -20,6 +20,49 @@ class NoModel:
         pytest.fail("An uncertain command reached the model")
 
     interpret_query = interpret
+
+
+@pytest.mark.parametrize("phrase", [
+    "Set the Atlas I bed 255 degrees", "heat nozzle 260", "heat the bed temperature heat the bed 255",
+    "keep the bed", "heat the bed heat the bed",
+])
+async def test_uncertain_value_or_verb_cannot_create_a_target(exchange, phrase):
+    chat, sim = exchange
+    with pytest.raises(Rejected, match="temperature"):
+        await chat.hear("Klippy " + phrase, source="voice")
+    assert chat.heat_question.fragment.target is None
+    assert chat.engine.pending is None and not sim.writes
+    answer = await chat.hear("fifty five degrees", source="voice")
+    assert "Confirm" in answer and "55 degrees Celsius" in answer and not sim.writes
+
+
+async def test_ambiguous_transcription_never_trims_a_real_three_digit_target(exchange):
+    chat, sim = exchange
+    with pytest.raises(Rejected):
+        await chat.hear("Klippy heat nozzle 245", source="voice")
+    answer = await chat.hear("245", source="voice")
+    assert "Confirm" in answer and "245 degrees Celsius" in answer and not sim.writes
+
+
+async def test_roman_number_requires_an_existing_alias_and_unique_match(exchange):
+    chat, sim = exchange
+    store = chat.engine.store
+    store.set("selected", None)
+    result = await chat.hear("Klippy what is the bed temp on Atlas I?", source="voice")
+    assert "59.5" in result and store.get("selected") == "sim"
+    answer = await chat.hear("Set the Atlas I bed to 55 degrees", source="voice")
+    assert "Confirm" in answer
+    store.save_printer(Printer(id="two", name="Atlas I", approved=True, url="http://127.0.0.1:17126"))
+    with pytest.raises(Rejected, match="single printer"):
+        await chat.hear("Set the Atlas I bed to 55 degrees", source="voice")
+    assert not chat.engine.pending and not sim.writes
+
+
+async def test_named_temperature_query_cannot_silently_use_selected_device(exchange):
+    chat, sim = exchange
+    with pytest.raises(Rejected, match="Which enrolled"):
+        await chat.hear("Klippy what's the bed temp on my unknown device?", source="voice")
+    assert not sim.writes and not chat.engine.pending
 
 
 @pytest.fixture

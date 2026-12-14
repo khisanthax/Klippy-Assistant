@@ -40,6 +40,16 @@ def with_discovered_names(printer, names):
     return printer.model_copy(update={"aliases": printer.aliases + extra}) if extra else printer
 
 
+def with_spoken_number(printer):
+    # Whisper sometimes spells a final spoken "one" as a Roman numeral.
+    # Only extend a known multi-word name. Never replace a freestanding "I".
+    labels = {normalize(n) for n in (printer.name, *printer.aliases)}
+    extra = tuple(sorted(label[:-1] + "i" for label in labels
+                         if re.fullmatch(r"[a-z]{3,}(?: [a-z]+)* 1", label)
+                         and label[:-1] + "i" not in labels))
+    return printer.model_copy(update={"aliases": printer.aliases + extra}) if extra else printer
+
+
 def complete_heat(text, printer_id):
     try:
         return heat_intent(text, printer_id) is not None

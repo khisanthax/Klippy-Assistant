@@ -2,6 +2,21 @@
 
 ## 2026-12-13 - Conversation repairs and playback receipts, preview.4 candidate
 
+Local Windows source `ac2d00f` passed 1,014 tests in 101.75 seconds. A separate
+offline test generated five follow-up utterances in three synthetic voices
+and ran them through the bundled recognizer. Only 5 of 15 turns met the intended
+outcome. Failures included Roman numerals in printer names, repeated fragments,
+an unclear heating verb and a spoken preposition joined to the target as a digit.
+
+Follow-up changes recognize the Roman numeral only within a known printer name,
+reject unresolved explicit printer references in temperature questions and ask
+for the target again when a voice request contains an ambiguous three-digit
+value. No digit is silently removed. Replaying the same recognizer transcripts
+produced 10 of 15 intended outcomes and five additional clarification requests,
+with zero simulator writes. This measures interpretation, not microphone accuracy.
+All 450 targeted tests and Ruff passed. Requalify this revision with a 1,022-test
+minimum. The earlier build is superseded and must not be installed as this revision.
+
 The December review led to six work items. This branch includes automatic
 printer names and active heater bounds, deterministic question introductions
 and same-heater restarts, single-use requests for missing information, narrow

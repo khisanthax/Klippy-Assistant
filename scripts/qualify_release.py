@@ -77,7 +77,7 @@ def evaluate(root, source, run, attempt):
 
     def tests():
         suite = ET.parse(root / "test-results" / "test-results.xml").getroot().find("testsuite")
-        return (suite is not None and int(suite.get("tests")) >= 1014 and
+        return (suite is not None and int(suite.get("tests")) >= 1022 and
                 all(int(suite.get(key)) == 0 for key in ("errors", "failures", "skipped")))
 
     gate("source_tests", tests)
