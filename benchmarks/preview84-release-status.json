@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "source_sha": "290e3823e0553ca7640a0bd90c88cce28a052acd",
+  "run_id": "49199321988",
+  "run_attempt": "1",
+  "gates": {
+    "source_tests": "passed",
+    "installer_checksum": "passed",
+    "frozen_identity": "passed",
+    "frozen_native": "passed",
+    "offline_upgrade_reinstall_uninstall_consent_on": "passed",
+    "installed_native_consent_on": "passed",
+    "installed_memory_budget": "passed",
+    "offline_upgrade_reinstall_uninstall_consent_off": "passed",
+    "installed_native_consent_off": "passed"
+  },
+  "qualified_for_publication": true,
+  "installer": "Klippy-Setup-0.8.0-preview.4.exe",
+  "installer_sha256": "525847a048c36bc095023b61da2c7a862073c127cf0c519164f8c3e7b5bc57f2"
+}

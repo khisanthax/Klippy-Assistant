@@ -4,10 +4,13 @@
 
 Implemented automatic aliases, firmware heater range display, conversational
 question prefixes, same-heater restarts, scoped heating clarification, printer
-terminology handling and independent request and playback status. Test both
-history consent profiles in hosted Windows upgrade, reinstall and offline runs.
-Keep release publication, owner desktop upgrade and supervised real-room and
-hardware acceptance separate. No printer action is required for software QA.
+terminology handling and independent request and playback status. The
+[hosted qualification](https://github.com/khisanthax/Klippy-Assistant/actions/runs/49199321988)
+passed both history consent profiles for Windows upgrade, reinstall and offline
+operation. See the [preview.4 manifest](benchmarks/preview84-release-status.json)
+and logbook for the earlier strict recovery failure and a separate continuous
+wake miss. Repeat acoustic acceptance with the owner. Keep release publication,
+owner desktop upgrade and hardware acceptance separate.
 
 ## Audit corrections for 0.8.0-preview.2
 

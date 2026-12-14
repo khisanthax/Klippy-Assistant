@@ -1,5 +1,50 @@
 # Logbook
 
+## 2026-12-13 - Preview.4 Windows and synthetic speech checks
+
+Source `290e3823e0553ca7640a0bd90c88cce28a052acd` passed Ruff and all 1,022
+local Windows tests in 87.35 seconds. Both hosted reports contained the same
+1,022 named cases with no errors, failures or skips.
+
+Two fresh device-free follow-up experiments generated five utterances per
+synthetic voice with three voices and no initial printer selection. With a
+55-degree target, 10 of 15 turns had the expected result. Five needed an
+extra clarification. With a 60-degree target, 12 of 15 turns had the expected
+result. Two needed an extra clarification and one was rejected. All six
+temperature queries selected the correct simulated printer and all six separate
+temperature replies reached exact review. Some one-shot commands still produced
+an incorrect verb or merged the preposition with the number. No incorrect value
+reached review and neither experiment sent a printer write. This is a small
+synthetic sample. It does not qualify microphone or room accuracy.
+
+[Windows run 49196316707](https://github.com/khisanthax/Klippy-Assistant/actions/runs/49196316707)
+did not qualify. The history-off installation passed ordinary recognition but
+its stricter keyword check rejected the regenerated positive stimulus after
+an injected transcription failure. It safely delivered no wake and ran neither
+of the two required recovery decodes. The frozen and installed samples were
+1.152 and 1.165 seconds long. An offline repeat with 60 unique synthetic samples
+gave 60 ordinary recognitions, 59 successful strict recoveries and one rejection.
+Two calls on each identical waveform agreed every time. Keep this intermittent
+fallback miss open. No confidence threshold or required check changed.
+
+[Independent full Windows run 49199321988](https://github.com/khisanthax/Klippy-Assistant/actions/runs/49199321988)
+on unchanged source `290e382` passed all nine engineering preview gates on
+attempt 1. The locally recomputed [manifest](benchmarks/preview84-release-status.json)
+matched the hosted verdict exactly. Upgrade from v0.7.2-preview.1, reinstall,
+offline operation, profile preservation and uninstall passed with history both
+on and off. The 16 GiB process-tree test peaked at 2,126,548,992 bytes (1.98 GiB)
+across three processes. All four frozen, installed and budgeted probes delivered
+three unprefixed follow-ups and the verified interruption, with no missing
+playback samples, queue underruns or printer writes. The separate continuous
+wake-plus-status test missed activation on the installed history-on profile.
+All four passed the paced wake scenario. Continuous speech and real-room
+accuracy remain open, as do clean desktop VM and physical hardware acceptance.
+
+Verified `Klippy-Setup-0.8.0-preview.4.exe` (1,490,018,856 bytes), SHA-256
+`525847a048c36bc095023b61da2c7a862073c127cf0c519164f8c3e7b5bc57f2`.
+Only the independent run's installer was staged in dist. Keep v0.8 unpublished.
+Desktop installation and a supervised room check await separate owner approval.
+
 ## 2026-12-13 - Conversation repairs and playback receipts, preview.4 candidate
 
 Local Windows source `ac2d00f` passed 1,014 tests in 101.75 seconds. A separate
